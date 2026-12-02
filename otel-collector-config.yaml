@@ -1,0 +1,48 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+  transform/json_format:
+    log_statements:
+      - context: log
+        statements:
+         # - set(body, Concat(["{\"traceId\":\"", trace_id.string, "\",\"level\":\"", severity_text, "\",\"message\":\"", body, "\"}"], ""))
+          # Build a safe map with proper JSON escaping for quotes and multi-line stack traces
+          - set(cache["json_payload"], {})
+          - set(cache["json_payload"]["traceId"], trace_id.string)
+          - set(cache["json_payload"]["spanId"], span_id.string)
+          - set(cache["json_payload"]["level"], severity_text)
+          - set(cache["json_payload"]["message"], body)
+          - set(cache["json_payload"]["exception"], attributes["exception.stacktrace"]) where attributes["exception.stacktrace"] != nil
+          # Serialize the map into valid escaped JSON
+          - set(body, ToJson(cache["json_payload"]))
+
+
+exporters:
+  debug:
+    verbosity: detailed
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [transform/json_format, batch]
+      exporters: [debug, otlphttp/loki]
